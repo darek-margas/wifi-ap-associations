@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.4
+
+- **D-Link: the DAP-3662 keys its `auth_key` cookie with the password itself,** where
+  the DAP-2610 uses the HMAC `private_key`. With 0.15.3's login fix, the restart got
+  past the login and failed with "auth_key cookie has no counter". Both keys are tried
+  now. A cookie counts only if it decrypts to text, a colon and digits, so a wrong
+  key's garbage can't pass.
+
 ## 0.15.3
 
 - **D-Link: restart on a DAP-3662 (firmware v2.01).** Its login was rejected. The AP

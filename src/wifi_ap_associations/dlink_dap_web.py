@@ -18,7 +18,8 @@ module sends the same requests a browser does:
    counter and encrypts it again (a replay guard). Its "AES" never expands the key,
    so it is a single round per 16-byte block: XOR with the key's first 16 bytes,
    S-box, shift rows, XOR with its last 16 bytes. The key is private_key's 32 hex
-   characters as ASCII bytes.
+   characters as ASCII bytes on a DAP-2610 (v2.06); a DAP-3662 (v2.01) uses the
+   password itself, cut or zero-padded to 32 bytes.
 3. GET /sys_cfg_valid.xgi?&exeshell=submit REBOOT. The factory reset next to it on
    the same page is a different command; only this exact string is ever sent.
 4. The reply's text says nothing reliable (a rejected session gets a page too), so
@@ -142,11 +143,25 @@ def decrypt_cookie(cookie: str, private_key: str) -> str:
 
 def next_auth_key(cookie: str, private_key: str) -> str:
     """set_auth_key(): the cookie with its counter one up, encrypted again."""
-    parts = decrypt_cookie(cookie, private_key).split(":")
-    digits = re.match(r"\s*([+-]?\d+)", parts[1]) if len(parts) > 1 else None
-    if digits is None:
+    # Strict, so that a wrong key's garbage is never taken for a counter.
+    plain = re.fullmatch(r"([\x21-\x39\x3b-\x7e]*):(\d+)\0*", decrypt_cookie(cookie, private_key))
+    if plain is None:
         raise AccessPointError("auth_key cookie has no counter (login key mismatch?)")
-    return encrypt_cookie(f"{parts[0]}:{int(digits.group(1)) + 1}", private_key)
+    return encrypt_cookie(f"{plain.group(1)}:{int(plain.group(2)) + 1}", private_key)
+
+
+def next_auth_key_either(cookie: str, keys: tuple[str, ...]) -> str:
+    """next_auth_key() under the first key that decrypts the cookie to a counter.
+
+    A DAP-2610 (v2.06) keys the cookie with private_key; a DAP-3662 (v2.01) with
+    the password itself (its set_auth_key() reads what check() saved under the
+    session_uid)."""
+    for key in keys[:-1]:
+        try:
+            return next_auth_key(cookie, key)
+        except AccessPointError:
+            pass
+    return next_auth_key(cookie, keys[-1])
 
 
 class _Browser:
@@ -229,7 +244,9 @@ async def async_restart(host: str, username: str, password: str, port: int = 80)
             await browser.request("GET", "/sys_setting.php", "/index.php")
             if "auth_key" not in browser.cookies:
                 raise AccessPointError("no auth_key cookie after login")
-            browser.cookies["auth_key"] = next_auth_key(browser.cookies["auth_key"], private_key)
+            browser.cookies["auth_key"] = next_auth_key_either(
+                browser.cookies["auth_key"], (private_key, password)
+            )
             try:
                 body = await browser.request("GET", RESTART_PATH, "/sys_setting.php")
             except (aiohttp.ServerDisconnectedError, aiohttp.ClientPayloadError):

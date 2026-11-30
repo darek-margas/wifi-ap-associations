@@ -50,6 +50,21 @@ def test_cookie_under_another_key_has_no_counter() -> None:
         w.next_auth_key(cookie, other)
 
 
+def test_dap_3662_cookie() -> None:
+    # Handed out by a DAP-3662 (v2.01) before login, so under an empty password.
+    cookie = "7zOABE0CBUP5EvtFmqqFxyNjY2MYY2MHY2PDY2MFY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYw=="
+    assert w.decrypt_cookie(cookie, "").rstrip("\0") == "abcdefghij:1796026384"
+    nxt = w.next_auth_key_either(cookie, ("0123456789abcdef0123456789abcdef", ""))
+    assert w.decrypt_cookie(nxt, "").rstrip("\0") == "abcdefghij:1796026385"
+
+
+def test_either_key_raises_when_neither_fits() -> None:
+    private_key, _ = w.login_password(SALT_DATA, SALT_KEY, PASSWORD)
+    cookie = w.encrypt_cookie("AbCdEfGh12345678:1795745587", private_key)
+    with pytest.raises(AccessPointError, match="counter"):
+        w.next_auth_key_either(cookie, ("wrong", "also-wrong"))
+
+
 def test_drivers() -> None:
     assert DRIVERS["dlink_dap_ssh"].RESTARTS is True
     assert DRIVERS["openwrt_ssh"].RESTARTS is True
@@ -59,8 +74,12 @@ def test_drivers() -> None:
 class FakeDap:
     """The DAP's web interface, as far as the restart needs it."""
 
-    def __init__(self, password: str = PASSWORD, goes_down: bool = True) -> None:
+    def __init__(
+        self, password: str = PASSWORD, goes_down: bool = True, cookie_key_is_password: bool = False
+    ) -> None:
         self.private_key, self.expected = w.login_password(SALT_DATA, SALT_KEY, password)
+        # A DAP-3662 (v2.01) keys auth_key with the password itself.
+        self.cookie_key = password if cookie_key_is_password else self.private_key
         self.goes_down = goes_down
         self.site: web.TCPSite | None = None
         self.counter = 1795745587
@@ -68,7 +87,7 @@ class FakeDap:
         self.restarted = False
 
     def cookie(self) -> str:
-        return w.encrypt_cookie(f"AbCdEfGh12345678:{self.counter}", self.private_key)
+        return w.encrypt_cookie(f"AbCdEfGh12345678:{self.counter}", self.cookie_key)
 
     def app(self) -> web.Application:
         async def page(request: web.Request) -> web.Response:
@@ -86,7 +105,7 @@ class FakeDap:
                     return web.Response(text="<META HTTP-EQUIV=Refresh CONTENT='0; url=login_fail.php'>")
                 body = "<META HTTP-EQUIV=Refresh CONTENT='0; url=index.php'>"
             elif request.path == "/sys_cfg_valid.xgi":
-                sent = w.decrypt_cookie(request.cookies["auth_key"], self.private_key).rstrip("\0")
+                sent = w.decrypt_cookie(request.cookies["auth_key"], self.cookie_key).rstrip("\0")
                 assert sent == f"AbCdEfGh12345678:{self.counter + 1}", sent
                 assert request.rel_url.raw_query_string == "&exeshell=submit%20REBOOT"
                 self.restarted = True
@@ -133,6 +152,19 @@ def test_restart_sends_reboot_once() -> None:
     ]
     # Never the factory reset or anything else on that page.
     assert sum("exeshell" in line for line in fake.log) == 1
+
+
+def test_restart_dap_3662_cookie_keyed_with_password() -> None:
+    async def go() -> FakeDap:
+        fake = FakeDap(cookie_key_is_password=True)
+        runner, port = await _serve(fake)
+        try:
+            await w.async_restart("127.0.0.1", "admin", PASSWORD, port=port)
+        finally:
+            await runner.cleanup()
+        return fake
+
+    assert asyncio.run(go()).restarted
 
 
 def test_wrong_password_never_reaches_reboot() -> None:
