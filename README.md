@@ -32,6 +32,11 @@ built on it, as a container for Node-RED and other MQTT users, is on the integra
 | `omada_network` | TP-Link Omada access points (EAP), **experimental** | through its Omada controller (version 5 or later), with a local account: its v2 web API | `dBm` |
 | `tplink_eap_snmp` | TP-Link EAP running standalone (no controller) | SNMP (v2c or v3): TP-Link's client table, MACs only (no SSID, band or signal) | — |
 
+`dlink_dap_ssh` and `openwrt_ssh` can also restart the AP (`RESTARTS`,
+`async_restart()`); D-Link's goes through the AP's web interface, because its console
+`reboot` doesn't work. Restart for the other types needs a tester:
+[Restart for more access points](https://github.com/darek-margas/wifi-association-presence#restart-for-more-access-points).
+
 More can be added as drivers; see
 [Help add your access point](https://github.com/darek-margas/wifi-association-presence#help-add-your-access-point).
 
