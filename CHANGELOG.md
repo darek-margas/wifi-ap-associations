@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.3
+
+- **D-Link: restart on a DAP-3662 (firmware v2.01).** Its login was rejected. The AP
+  gives the login page its two salts only for a `session_uid` cookie like the one the
+  page makes itself, 10 lowercase letters. For the 16 mixed characters sent until now
+  it served empty salts, and the login failed. A DAP-2610 accepts either cookie. Now
+  10 lowercase letters are sent, and a login page with empty salts is reported as such
+  instead of as a wrong password.
+
 ## 0.15.2
 
 From a review of the restart code:

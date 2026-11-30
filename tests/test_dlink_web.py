@@ -73,12 +73,13 @@ class FakeDap:
     def app(self) -> web.Application:
         async def page(request: web.Request) -> web.Response:
             self.log.append(f"{request.method} {request.rel_url.raw_path_qs}")
-            assert request.cookies.get("session_uid") and len(request.cookies["session_uid"]) == 16
+            uid = request.cookies.get("session_uid", "")
             if request.path == "/login.php" and request.method == "GET":
-                body = (
-                    "function check(){ private_key = hex_hmac_md5("
-                    f'"{SALT_DATA}","{SALT_KEY}"+f.LOGIN_PASSWD.value); }}'
-                )
+                # A DAP-3662 (v2.01) salts only a cookie like its page's own
+                # getRandomString(10); for others the salts are empty.
+                ok = len(uid) == 10 and uid.isalpha() and uid.islower()
+                salts = f'"{SALT_DATA}","{SALT_KEY}"' if ok else '"",""'
+                body = f"function check(){{ private_key = hex_hmac_md5({salts}+f.LOGIN_PASSWD.value); }}"
             elif request.path == "/login.php":
                 form = await request.post()
                 if form.get("LOGIN_PASSWD") != self.expected or form.get("LOGIN_USER") != "admin":
@@ -148,6 +149,24 @@ def test_wrong_password_never_reaches_reboot() -> None:
     fake = asyncio.run(go())
     assert not fake.restarted
     assert not any("exeshell" in line for line in fake.log)
+
+
+def test_empty_salts_stop_before_the_login(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The cookie the library sent before 0.15.3: the DAP-3662 gave it no salts.
+    monkeypatch.setattr(w.secrets, "choice", lambda seq: "A")
+
+    async def go() -> FakeDap:
+        fake = FakeDap()
+        runner, port = await _serve(fake)
+        try:
+            with pytest.raises(AccessPointError, match="no salts"):
+                await w.async_restart("127.0.0.1", "admin", PASSWORD, port=port)
+        finally:
+            await runner.cleanup()
+        return fake
+
+    fake = asyncio.run(go())
+    assert fake.log == ["GET /index.php", "GET /login.php"]
 
 
 def test_unreachable_is_an_access_point_error() -> None:

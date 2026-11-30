@@ -6,8 +6,10 @@ and SNMP's deviceRestart (1.3.6.1.4.1.171.10.37.<product>.4.2.1.0) takes the val
 and does nothing. The web interface's own Restart button does reboot it, and this
 module sends the same requests a browser does:
 
-1. GET /login.php with a "session_uid" cookie (16 random characters, which the
-   browser makes up itself). The page embeds two salts for this session; the
+1. GET /login.php with a "session_uid" cookie: 10 random lowercase letters, which
+   the page's own getRandomString(10) makes up. A DAP-2610 (v2.06) takes other
+   cookies too, but a DAP-3662 (v2.01) serves empty salts for a 16-character mixed
+   one, and the login then fails. The page embeds two salts for this session; the
    password is sent as HMAC-MD5(salt1, key=private_key), where
    private_key = HMAC-MD5(salt1, key=salt2 + password). The page's hex_hmac_md5
    takes (data, key). A failed login redirects to login_fail.php.
@@ -22,8 +24,7 @@ module sends the same requests a browser does:
 4. The reply's text says nothing reliable (a rejected session gets a page too), so
    the restart counts only once the web interface stops answering.
 
-Seen on a DAP-2610 with firmware v2.06; other DAPs with the same web interface
-(e.g. the DAP-3662) should behave the same.
+Seen on a DAP-2610 with firmware v2.06 and a DAP-3662 with firmware v2.01.
 """
 
 from __future__ import annotations
@@ -156,9 +157,7 @@ class _Browser:
         self._session = session
         self._base = base
         self.cookies: dict[str, str] = {
-            "session_uid": "".join(
-                secrets.choice(string.ascii_letters + string.digits) for _ in range(16)
-            )
+            "session_uid": "".join(secrets.choice(string.ascii_lowercase) for _ in range(10))
         }
 
     async def request(
@@ -214,6 +213,9 @@ async def async_restart(host: str, username: str, password: str, port: int = 80)
             salts = _SALTS.search(page)
             if salts is None:
                 raise AccessPointError("login page without its salts (not a DAP web interface?)")
+            if not salts.group(1) and not salts.group(2):
+                # The AP didn't take the session cookie; a login now is always rejected.
+                raise AccessPointError(f"{host}: login page gave this session no salts")
             private_key, sent = login_password(salts.group(1), salts.group(2), password)
             body = await browser.request(
                 "POST", "/login.php", "/login.php",
